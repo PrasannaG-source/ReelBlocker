@@ -53,6 +53,9 @@ public class BlockerService extends AccessibilityService {
     private long lastIgScan = 0;
     private long lastYtScan = 0;
     private String lastShortSig = "";
+    private int lastIndex = -1;
+    private boolean indexMode = false;
+    private long lastCountAt = 0;
     private String foreground = "";
 
     private WindowManager wm;
@@ -72,11 +75,16 @@ public class BlockerService extends AccessibilityService {
         String pkg = event.getPackageName().toString();
         int type = event.getEventType();
 
+        if (Prefs.detective(this)) Detective.event(this, pkg, event);
+
         // Track which app is in front. Any other full-screen app (home screen, recents, another app)
         // hides the badge immediately. Keyboards and the notification shade don't count.
         if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && !isOverlayPackage(pkg, event)) {
             foreground = pkg;
-            if (!YT.equals(pkg)) hideBadge();
+            if (!YT.equals(pkg)) {
+                hideBadge();
+                lastIndex = -1;
+            }
         }
 
         if (IG.equals(pkg)) {
@@ -86,7 +94,7 @@ public class BlockerService extends AccessibilityService {
                 foreground = YT;
                 if (Prefs.showCounter(this)) showBadge(); else hideBadge();
             }
-            handleYouTube(type);
+            handleYouTube(event, type);
         }
     }
 
@@ -112,42 +120,116 @@ public class BlockerService extends AccessibilityService {
 
         AccessibilityNodeInfo root = getRootInActiveWindow();
         if (root == null || !IG.contentEquals(safe(root.getPackageName()))) return;
-        if (findVisible(root, IG_REELS_IDS, false) != null && now - lastBack > BACK_COOLDOWN_MS) {
+        if (Prefs.detective(this)) Detective.snapshot(this, "IG", root);
+
+        if (instagramReelsOnScreen(root) && now - lastBack > BACK_COOLDOWN_MS) {
             lastBack = now;
             performGlobalAction(GLOBAL_ACTION_BACK);
             Prefs.addBlocked(this);
+            if (Prefs.detective(this)) Detective.note(this, "IG: Reels blocked");
         }
+    }
+
+    /**
+     * Two ways to spot Reels:
+     * 1. A Reels-player view id (clips_viewer...).
+     * 2. The bottom "Reels" tab is the selected one.
+     */
+    private boolean instagramReelsOnScreen(AccessibilityNodeInfo root) {
+        if (findVisible(root, IG_REELS_IDS, false) != null) return true;
+        ArrayDeque<AccessibilityNodeInfo> q = new ArrayDeque<>();
+        q.add(root);
+        int seen = 0;
+        while (!q.isEmpty() && seen < MAX_NODES) {
+            AccessibilityNodeInfo n = q.poll();
+            seen++;
+            if (n == null) continue;
+            CharSequence d = n.getContentDescription();
+            String id = n.getViewIdResourceName();
+            boolean reelsTab = (d != null && d.toString().trim().equalsIgnoreCase("reels"))
+                    || (id != null && (id.endsWith("/clips_tab") || id.endsWith("/reels_tab")));
+            if (reelsTab && n.isSelected() && n.isVisibleToUser()) return true;
+            for (int i = 0; i < n.getChildCount(); i++) {
+                AccessibilityNodeInfo c = n.getChild(i);
+                if (c != null) q.add(c);
+            }
+        }
+        return false;
     }
 
     // ---------- YouTube ----------
 
-    private void handleYouTube(int type) {
+    private void handleYouTube(AccessibilityEvent event, int type) {
         long now = SystemClock.uptimeMillis();
+
+        // Method 1 (most accurate): the Shorts pager reports which item number is on screen.
+        // When it settles on a new number, that's a new Short.
+        if (type == AccessibilityEvent.TYPE_VIEW_SCROLLED) {
+            AccessibilityNodeInfo src = event.getSource();
+            String id = src != null ? src.getViewIdResourceName() : null;
+            int from = event.getFromIndex(), to = event.getToIndex();
+            if (Prefs.detective(this)) {
+                Detective.note(this, "YT scroll id=" + id + " from=" + from + " to=" + to
+                        + " count=" + event.getItemCount() + " class=" + event.getClassName());
+            }
+            if (id != null && id.contains("reel") && from >= 0 && from == to) {
+                indexMode = true;
+                if (from != lastIndex) {
+                    if (lastIndex != -1 || !justCounted(now)) countShort(now);
+                    lastIndex = from;
+                }
+                updateBadge();
+                return;
+            }
+        }
+
         if (type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && now - lastYtScan < SCAN_THROTTLE_MS) return;
         lastYtScan = now;
 
         AccessibilityNodeInfo root = getRootInActiveWindow();
         if (root == null || !YT.contentEquals(safe(root.getPackageName()))) return;
         if (findVisible(root, YT_SHORTS_IDS, false) == null) {
+            lastIndex = -1;
             updateBadge();
             return;
         }
+        if (Prefs.detective(this)) Detective.snapshot(this, "YT-Shorts", root);
 
-        // Find the Short page that covers the middle of the screen, and fingerprint it by its text
-        // (channel name, caption, sound, etc.). A new fingerprint = a new Short.
         // Comments / description sheet open: its text would look like a "new Short", so don't count.
         if (findVisible(root, PANEL_IDS, false) != null) {
             updateBadge();
             return;
         }
+
+        // Method 2 (backup): fingerprint the Short covering the middle of the screen by its text
+        // and descriptions (channel, caption, sound). A new fingerprint = a new Short.
         AccessibilityNodeInfo page = findVisible(root, YT_PAGE_IDS, true);
         String sig = page != null ? fingerprint(page) : "";
         if (sig.isEmpty()) sig = fingerprint(root);
         if (sig.length() > 0 && !sig.equals(lastShortSig)) {
             lastShortSig = sig;
-            Prefs.addShort(this);
+            // If the pager already counted this swipe, don't count it twice.
+            if (!indexMode || !justCounted(now)) countShort(now);
         }
         updateBadge();
+    }
+
+    private boolean justCounted(long now) {
+        return now - lastCountAt < 1500;
+    }
+
+    private void countShort(long now) {
+        // Daily limit reached and "Stop Shorts at limit" is on: leave Shorts instead of counting.
+        if (Prefs.stopAtLimit(this) && Prefs.shortsToday(this) >= Prefs.limit(this)) {
+            if (now - lastBack > BACK_COOLDOWN_MS) {
+                lastBack = now;
+                performGlobalAction(GLOBAL_ACTION_BACK);
+            }
+            return;
+        }
+        lastCountAt = now;
+        Prefs.addShort(this);
+        if (Prefs.detective(this)) Detective.note(this, "YT: counted Short #" + Prefs.shortsToday(this));
     }
 
     /** Text of the Short, without numbers that change while you watch (likes, views, timers). */
@@ -161,6 +243,7 @@ public class BlockerService extends AccessibilityService {
             seen++;
             if (n == null || !n.isVisibleToUser()) continue;
             CharSequence t = n.getText();
+            if (t == null) t = n.getContentDescription();
             if (t != null) {
                 String s = t.toString().replaceAll("[0-9.,:KMBkmb%]+", "").trim();
                 // Skip short UI words ("Like", "Share", "Subscribe"...) that are on every Short.
@@ -268,7 +351,15 @@ public class BlockerService extends AccessibilityService {
     }
 
     private void updateBadge() {
-        if (badge != null) badge.setText("🧠 " + Prefs.shortsToday(this));
+        if (badge == null) return;
+        int n = Prefs.shortsToday(this);
+        badge.setText("🧠 " + n);
+        boolean over = n >= Prefs.limit(this);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(over ? 0xE63A1F24 : 0xE60B0C10);
+        bg.setStroke(dp(1), over ? 0xFFF87171 : 0xFFA3E635);
+        bg.setCornerRadius(dp(18));
+        badge.setBackground(bg);
     }
 
     private int dp(int v) {
