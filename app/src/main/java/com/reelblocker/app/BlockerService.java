@@ -4,8 +4,10 @@ import android.accessibilityservice.AccessibilityService;
 import android.content.Context;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
+import android.graphics.Rect;
 import android.graphics.drawable.GradientDrawable;
 import android.os.SystemClock;
+import android.util.DisplayMetrics;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.WindowManager;
@@ -13,35 +15,45 @@ import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.TextView;
 
+import java.util.ArrayDeque;
+
 /**
- * Instagram: whenever the Reels viewer is on screen, press Back.
- *   Stories ("reel_viewer" inside Instagram) and DMs are left alone.
- * YouTube: counts each Short you swipe to and shows the count in the top-right corner.
+ * Instagram: whenever the Reels player is on screen, press Back (Stories and DMs untouched).
+ * YouTube: count every new Short that appears and show "🧠 N" in the top-right corner.
+ *
+ * Listens to all apps (not just Instagram/YouTube) so the badge hides the instant you leave YouTube.
  */
 public class BlockerService extends AccessibilityService {
 
     private static final String IG = "com.instagram.android";
     private static final String YT = "com.google.android.youtube";
 
-    // Instagram's Reels player. (Careful: Instagram calls STORIES "reel_viewer", so never match plain "reel".)
+    // Instagram's Reels player. (Instagram calls STORIES "reel_viewer", so never match plain "reel".)
     private static final String[] IG_REELS_IDS = {
             "clips_viewer", "clips_video_container", "clips_swipe_refresh", "clips_tab_container"
     };
-    // YouTube's Shorts player.
+    // YouTube's Shorts player pages.
     private static final String[] YT_SHORTS_IDS = {
             "reel_player_page_container", "reel_recycler", "reel_watch_player", "reel_progress_bar",
             "shorts_container"
     };
+    private static final String[] YT_PAGE_IDS = {
+            "reel_player_page_container", "reel_watch_player", "shorts_container"
+    };
+
+    private static final String[] PANEL_IDS = {
+            "engagement_panel", "comments_entry_point_teaser_container", "comment_composer"
+    };
 
     private static final long BACK_COOLDOWN_MS = 700;
-    private static final long SCROLL_DEBOUNCE_MS = 900;
-    private static final long SCAN_THROTTLE_MS = 250;
-    private static final int MAX_NODES = 600;
+    private static final long SCAN_THROTTLE_MS = 300;
+    private static final int MAX_NODES = 800;
 
     private long lastBack = 0;
-    private long lastScan = 0;
-    private long lastCount = 0;
-    private boolean inShorts = false;
+    private long lastIgScan = 0;
+    private long lastYtScan = 0;
+    private String lastShortSig = "";
+    private String foreground = "";
 
     private WindowManager wm;
     private TextView badge;
@@ -60,81 +72,132 @@ public class BlockerService extends AccessibilityService {
         String pkg = event.getPackageName().toString();
         int type = event.getEventType();
 
+        // Track which app is in front. Any other full-screen app (home screen, recents, another app)
+        // hides the badge immediately. Keyboards and the notification shade don't count.
+        if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && !isOverlayPackage(pkg, event)) {
+            foreground = pkg;
+            if (!YT.equals(pkg)) hideBadge();
+        }
+
         if (IG.equals(pkg)) {
-            hideBadge();
-            inShorts = false;
-            if (!Prefs.blockReels(this)) return;
-            if (!throttled(type)) return;
-            AccessibilityNodeInfo root = getRootInActiveWindow();
-            if (root != null && IG.contentEquals(safe(root.getPackageName()))
-                    && containsAnyId(root, IG_REELS_IDS)) {
-                long now = SystemClock.uptimeMillis();
-                if (now - lastBack > BACK_COOLDOWN_MS) {
-                    lastBack = now;
-                    performGlobalAction(GLOBAL_ACTION_BACK);
-                    Prefs.addBlocked(this);
-                }
-            }
+            handleInstagram(type);
         } else if (YT.equals(pkg)) {
-            if (Prefs.showCounter(this)) showBadge(); else hideBadge();
-            handleYouTube(event, type);
+            if (YT.equals(foreground) || foreground.isEmpty()) {
+                foreground = YT;
+                if (Prefs.showCounter(this)) showBadge(); else hideBadge();
+            }
+            handleYouTube(type);
         }
     }
 
-    private void handleYouTube(AccessibilityEvent event, int type) {
-        long now = SystemClock.uptimeMillis();
+    private boolean isOverlayPackage(String pkg, AccessibilityEvent event) {
+        if (pkg.equals("com.android.systemui") || pkg.equals(getPackageName())) return true;
+        CharSequence cls = event.getClassName();
+        if (cls != null) {
+            String c = cls.toString();
+            // Toasts, popups, dialogs and keyboards sit on top of the app; they don't replace it.
+            if (c.contains("Toast") || c.contains("PopupWindow") || c.contains("InputMethod")
+                    || c.contains("SoftInputWindow")) return true;
+        }
+        return pkg.contains("inputmethod") || pkg.contains("keyboard") || pkg.contains(".ime");
+    }
 
-        if (type == AccessibilityEvent.TYPE_VIEW_SCROLLED) {
-            if (!inShorts) inShorts = shortsOnScreen();
-            if (inShorts && isShortsSource(event) && now - lastCount > SCROLL_DEBOUNCE_MS) {
-                lastCount = now;
-                Prefs.addShort(this);
-                updateBadge();
-            }
+    // ---------- Instagram ----------
+
+    private void handleInstagram(int type) {
+        if (!Prefs.blockReels(this)) return;
+        long now = SystemClock.uptimeMillis();
+        if (type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && now - lastIgScan < SCAN_THROTTLE_MS) return;
+        lastIgScan = now;
+
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root == null || !IG.contentEquals(safe(root.getPackageName()))) return;
+        if (findVisible(root, IG_REELS_IDS, false) != null && now - lastBack > BACK_COOLDOWN_MS) {
+            lastBack = now;
+            performGlobalAction(GLOBAL_ACTION_BACK);
+            Prefs.addBlocked(this);
+        }
+    }
+
+    // ---------- YouTube ----------
+
+    private void handleYouTube(int type) {
+        long now = SystemClock.uptimeMillis();
+        if (type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && now - lastYtScan < SCAN_THROTTLE_MS) return;
+        lastYtScan = now;
+
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root == null || !YT.contentEquals(safe(root.getPackageName()))) return;
+        if (findVisible(root, YT_SHORTS_IDS, false) == null) {
+            updateBadge();
             return;
         }
 
-        if (!throttled(type)) return;
-        boolean nowInShorts = shortsOnScreen();
-        if (nowInShorts && !inShorts && now - lastCount > SCROLL_DEBOUNCE_MS) {
-            // Just opened a Short: that's one watched.
-            lastCount = now;
+        // Find the Short page that covers the middle of the screen, and fingerprint it by its text
+        // (channel name, caption, sound, etc.). A new fingerprint = a new Short.
+        // Comments / description sheet open: its text would look like a "new Short", so don't count.
+        if (findVisible(root, PANEL_IDS, false) != null) {
+            updateBadge();
+            return;
+        }
+        AccessibilityNodeInfo page = findVisible(root, YT_PAGE_IDS, true);
+        String sig = page != null ? fingerprint(page) : "";
+        if (sig.isEmpty()) sig = fingerprint(root);
+        if (sig.length() > 0 && !sig.equals(lastShortSig)) {
+            lastShortSig = sig;
             Prefs.addShort(this);
         }
-        inShorts = nowInShorts;
         updateBadge();
     }
 
-    private boolean isShortsSource(AccessibilityEvent event) {
-        AccessibilityNodeInfo src = event.getSource();
-        if (src == null) return true; // no info; trust that we're in Shorts
-        String id = src.getViewIdResourceName();
-        if (id == null) return true;
-        // Ignore scrolling inside comments/description sheets.
-        if (id.contains("comment") || id.contains("engagement_panel")) return false;
-        return true;
-    }
-
-    private boolean shortsOnScreen() {
-        AccessibilityNodeInfo root = getRootInActiveWindow();
-        return root != null && YT.contentEquals(safe(root.getPackageName()))
-                && containsAnyId(root, YT_SHORTS_IDS);
-    }
-
-    /** Only rescan on window changes, and at most every SCAN_THROTTLE_MS for content changes. */
-    private boolean throttled(int type) {
-        long now = SystemClock.uptimeMillis();
-        if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-            lastScan = now;
-            return true;
+    /** Text of the Short, without numbers that change while you watch (likes, views, timers). */
+    private String fingerprint(AccessibilityNodeInfo top) {
+        StringBuilder sb = new StringBuilder();
+        ArrayDeque<AccessibilityNodeInfo> q = new ArrayDeque<>();
+        q.add(top);
+        int seen = 0, parts = 0;
+        while (!q.isEmpty() && seen < MAX_NODES && parts < 12) {
+            AccessibilityNodeInfo n = q.poll();
+            seen++;
+            if (n == null || !n.isVisibleToUser()) continue;
+            CharSequence t = n.getText();
+            if (t != null) {
+                String s = t.toString().replaceAll("[0-9.,:KMBkmb%]+", "").trim();
+                // Skip short UI words ("Like", "Share", "Subscribe"...) that are on every Short.
+                if (s.length() >= 4 && !isCommonLabel(s)) {
+                    sb.append(s).append('|');
+                    parts++;
+                }
+            }
+            for (int i = 0; i < n.getChildCount(); i++) {
+                AccessibilityNodeInfo c = n.getChild(i);
+                if (c != null) q.add(c);
+            }
         }
-        if (now - lastScan < SCAN_THROTTLE_MS) return false;
-        lastScan = now;
-        return true;
+        return sb.toString();
     }
 
-    private boolean containsAnyId(AccessibilityNodeInfo root, String[] keys) {
-        java.util.ArrayDeque<AccessibilityNodeInfo> q = new java.util.ArrayDeque<>();
+    private static boolean isCommonLabel(String s) {
+        String l = s.toLowerCase();
+        return l.equals("like") || l.equals("dislike") || l.equals("share") || l.equals("remix")
+                || l.equals("subscribe") || l.equals("subscribed") || l.equals("comments")
+                || l.equals("shorts") || l.equals("home") || l.equals("library") || l.equals("you")
+                || l.equals("subscriptions") || l.equals("search") || l.equals("join")
+                || l.equals("view products") || l.equals("sponsored");
+    }
+
+    // ---------- Tree search ----------
+
+    /**
+     * Finds the first visible node whose view id contains any key.
+     * If mustCoverCenter, the node must also cover the middle of the screen (the Short you're on now,
+     * not the next one YouTube preloads).
+     */
+    private AccessibilityNodeInfo findVisible(AccessibilityNodeInfo root, String[] keys, boolean mustCoverCenter) {
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        int cx = dm.widthPixels / 2, cy = dm.heightPixels / 2;
+        Rect r = new Rect();
+        ArrayDeque<AccessibilityNodeInfo> q = new ArrayDeque<>();
         q.add(root);
         int seen = 0;
         while (!q.isEmpty() && seen < MAX_NODES) {
@@ -144,7 +207,11 @@ public class BlockerService extends AccessibilityService {
             String id = n.getViewIdResourceName();
             if (id != null && n.isVisibleToUser()) {
                 for (String k : keys) {
-                    if (id.contains(k)) return true;
+                    if (id.contains(k)) {
+                        if (!mustCoverCenter) return n;
+                        n.getBoundsInScreen(r);
+                        if (r.contains(cx, cy)) return n;
+                    }
                 }
             }
             for (int i = 0; i < n.getChildCount(); i++) {
@@ -152,14 +219,14 @@ public class BlockerService extends AccessibilityService {
                 if (c != null) q.add(c);
             }
         }
-        return false;
+        return null;
     }
 
     private static CharSequence safe(CharSequence s) {
         return s == null ? "" : s;
     }
 
-    // ---------- Corner counter ----------
+    // ---------- 🧠 corner badge ----------
 
     private void createBadge() {
         badge = new TextView(this);
@@ -167,10 +234,9 @@ public class BlockerService extends AccessibilityService {
         badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
         badge.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         badge.setPadding(dp(10), dp(5), dp(12), dp(5));
-        // Sickly "brain rot" green pill.
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(0xD9263A1E);
-        bg.setStroke(dp(1), 0xFF7CB342);
+        bg.setColor(0xE60B0C10);
+        bg.setStroke(dp(1), 0xFFA3E635);
         bg.setCornerRadius(dp(18));
         badge.setBackground(bg);
     }
@@ -197,7 +263,7 @@ public class BlockerService extends AccessibilityService {
 
     private void hideBadge() {
         if (!badgeShown || wm == null) return;
-        try { wm.removeView(badge); } catch (Exception ignored) { }
+        try { wm.removeViewImmediate(badge); } catch (Exception ignored) { }
         badgeShown = false;
     }
 

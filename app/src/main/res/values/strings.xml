@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Reel Blocker</string>
-    <string name="service_name">Reel Blocker</string>
-    <string name="service_description">Blocks Instagram Reels (stories and DMs still work) and counts YouTube Shorts you scroll, showing the count in the corner of YouTube. Reads only Instagram and YouTube screens, and nothing leaves your phone.</string>
+    <string name="app_name">Unscroll</string>
+    <string name="service_name">Unscroll</string>
+    <string name="service_description">Blocks Instagram Reels (Stories and DMs still work) and counts YouTube Shorts with a 🧠 counter. It only acts on Instagram and YouTube, and nothing leaves your phone.</string>
 </resources>

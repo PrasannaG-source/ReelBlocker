@@ -4,7 +4,6 @@ import android.app.Activity;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.content.res.ColorStateList;
-import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
@@ -14,24 +13,24 @@ import android.provider.Settings;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
 
-/** Single modern screen, built in code (no extra libraries, keeps the APK tiny). */
+/** Unscroll: one dark, minimal screen built in code (no extra libraries, keeps the APK tiny). */
 public class MainActivity extends Activity {
 
-    private static final int BG = 0xFFF4F5FA;
-    private static final int CARD = 0xFFFFFFFF;
-    private static final int INK = 0xFF15161E;
-    private static final int MUTED = 0xFF7A7D8C;
-    private static final int ACCENT = 0xFF5B5BD6;
-    private static final int GREEN = 0xFF1F9D55;
-    private static final int RED = 0xFFD64545;
-    private static final int ROT = 0xFF7CB342;
+    private static final int BG = 0xFF0B0C10;
+    private static final int CARD = 0xFF15171E;
+    private static final int LINE = 0xFF23262F;
+    private static final int INK = 0xFFF2F3F5;
+    private static final int MUTED = 0xFF8A8F9C;
+    private static final int LIME = 0xFFA3E635;
+    private static final int RED = 0xFFF87171;
 
-    private TextView statusPill, statusHint, shortsNum, blockedNum, totalNum;
+    private TextView statusPill, shortsNum, shortsMood, blockedNum, totalNum;
     private View setupCard;
 
     @Override
@@ -40,52 +39,63 @@ public class MainActivity extends Activity {
 
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
-        col.setPadding(dp(18), dp(28), dp(18), dp(28));
+        col.setPadding(dp(20), dp(32), dp(20), dp(32));
 
-        // Header
+        // Header: logo + name + status
         LinearLayout header = row();
-        TextView title = text("Reel Blocker", 26, INK, true);
+        ImageView logo = new ImageView(this);
+        logo.setImageResource(R.drawable.ic_logo);
+        logo.setBackground(round(CARD, 14));
+        header.addView(logo, new LinearLayout.LayoutParams(dp(44), dp(44)));
+        TextView title = text("Unscroll", 26, INK, true);
+        title.setPadding(dp(12), 0, 0, 0);
         header.addView(title, new LinearLayout.LayoutParams(0, -2, 1f));
-        statusPill = text("", 13, Color.WHITE, true);
+        statusPill = text("", 12, BG, true);
         statusPill.setPadding(dp(12), dp(6), dp(12), dp(6));
         header.addView(statusPill);
         col.addView(header);
 
-        TextView sub = text("Less scrolling, more living.", 14, MUTED, false);
-        sub.setPadding(0, dp(2), 0, dp(18));
+        TextView sub = text("Take your time back.", 14, MUTED, false);
+        sub.setPadding(0, dp(14), 0, dp(22));
         col.addView(sub);
 
-        // Setup card (shown only when the service is off)
+        // Setup card (only while the service is off)
         LinearLayout setup = card();
-        setup.addView(text("Turn it on", 17, INK, true));
-        statusHint = text("Reel Blocker needs Accessibility access to see Instagram and YouTube screens. Nothing leaves your phone.", 14, MUTED, false);
-        statusHint.setPadding(0, dp(6), 0, dp(14));
-        setup.addView(statusHint);
-        setup.addView(button("Open Accessibility settings", ACCENT, Color.WHITE,
+        setup.addView(text("Turn on Unscroll", 17, INK, true));
+        TextView why = text("Unscroll needs Accessibility access to spot Reels and Shorts. It only acts on Instagram and YouTube. Nothing leaves your phone.", 14, MUTED, false);
+        why.setPadding(0, dp(6), 0, dp(16));
+        setup.addView(why);
+        setup.addView(button("Open Accessibility settings", LIME, BG,
                 v -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))));
-        View gap = new View(this);
-        setup.addView(gap, new LinearLayout.LayoutParams(1, dp(8)));
-        setup.addView(button("Switch greyed out? Open App info", 0xFFEDEDFB, ACCENT, v ->
+        space(setup, 8);
+        setup.addView(button("Blocked? Open App info", LINE, INK, v ->
                 startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                         Uri.parse("package:" + getPackageName())))));
-        TextView tip = text("On Android 13+: App info → ⋮ (top right) → Allow restricted settings.", 12, MUTED, false);
-        tip.setPadding(0, dp(10), 0, 0);
-        setup.addView(tip);
+        TextView steps = text("1. Accessibility → Downloaded apps → Unscroll → On\n"
+                + "2. If you see \"App was denied access\": App info → ⋮ → Allow restricted settings, then try again\n"
+                + "3. Realme / Oppo / OnePlus: App info → Battery → Allow background activity", 12, MUTED, false);
+        steps.setPadding(0, dp(12), 0, 0);
+        steps.setLineSpacing(dp(3), 1f);
+        setup.addView(steps);
         setupCard = setup;
         col.addView(setup);
         space(col, 14);
 
-        // Big brain-rot stat
+        // Big 🧠 stat
         LinearLayout stat = card();
         stat.setGravity(Gravity.CENTER_HORIZONTAL);
-        stat.addView(text("Shorts scrolled today", 14, MUTED, false));
+        stat.setPadding(dp(18), dp(24), dp(18), dp(22));
+        stat.addView(text("SHORTS TODAY", 12, MUTED, true));
         LinearLayout big = row();
         big.setGravity(Gravity.CENTER);
-        big.addView(text("🧠", 40, INK, false));
-        shortsNum = text("0", 52, INK, true);
-        shortsNum.setPadding(dp(10), 0, 0, 0);
+        big.setPadding(0, dp(6), 0, dp(2));
+        big.addView(text("🧠", 42, INK, false));
+        shortsNum = text("0", 60, INK, true);
+        shortsNum.setPadding(dp(12), 0, 0, 0);
         big.addView(shortsNum);
         stat.addView(big);
+        shortsMood = text("", 13, MUTED, false);
+        stat.addView(shortsMood);
         col.addView(stat);
         space(col, 14);
 
@@ -93,11 +103,11 @@ public class MainActivity extends Activity {
         LinearLayout pair = row();
         LinearLayout a = card();
         a.addView(text("Reels blocked", 13, MUTED, false));
-        blockedNum = text("0", 26, INK, true);
+        blockedNum = text("0", 28, LIME, true);
         a.addView(blockedNum);
         LinearLayout b = card();
         b.addView(text("Shorts all-time", 13, MUTED, false));
-        totalNum = text("0", 26, INK, true);
+        totalNum = text("0", 28, INK, true);
         b.addView(totalNum);
         LinearLayout.LayoutParams lpA = new LinearLayout.LayoutParams(0, -2, 1f);
         lpA.rightMargin = dp(7);
@@ -113,17 +123,17 @@ public class MainActivity extends Activity {
         settings.addView(toggle("Block Instagram Reels", "Stories and DMs still work",
                 Prefs.blockReels(this), on -> Prefs.setBlockReels(this, on)));
         View div = new View(this);
-        div.setBackgroundColor(0xFFEEEFF4);
+        div.setBackgroundColor(LINE);
         LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(-1, dp(1));
-        dlp.topMargin = dp(12);
-        dlp.bottomMargin = dp(12);
+        dlp.topMargin = dp(14);
+        dlp.bottomMargin = dp(14);
         settings.addView(div, dlp);
         settings.addView(toggle("🧠 counter on YouTube", "Live count in the top-right corner",
                 Prefs.showCounter(this), on -> Prefs.setShowCounter(this, on)));
         col.addView(settings);
         space(col, 14);
 
-        col.addView(button("Reset today's count", 0xFFE9EAF0, INK, v -> { Prefs.resetToday(this); refresh(); }));
+        col.addView(button("Reset today's count", CARD, MUTED, v -> { Prefs.resetToday(this); refresh(); }));
 
         ScrollView sv = new ScrollView(this);
         sv.setBackgroundColor(BG);
@@ -140,12 +150,19 @@ public class MainActivity extends Activity {
 
     private void refresh() {
         boolean on = serviceEnabled();
-        statusPill.setText(on ? "● Active" : "● Off");
-        statusPill.setBackground(round(on ? GREEN : RED, 50));
+        statusPill.setText(on ? "ACTIVE" : "OFF");
+        statusPill.setTextColor(on ? BG : INK);
+        statusPill.setBackground(round(on ? LIME : 0xFF3A1F24, 50));
+        if (!on) statusPill.setTextColor(RED);
         setupCard.setVisibility(on ? View.GONE : View.VISIBLE);
+
         int shorts = Prefs.shortsToday(this);
         shortsNum.setText(String.valueOf(shorts));
-        shortsNum.setTextColor(shorts >= 30 ? ROT : INK);
+        shortsNum.setTextColor(shorts >= 30 ? LIME : INK);
+        shortsMood.setText(shorts == 0 ? "Clean brain so far today"
+                : shorts < 15 ? "Doing okay"
+                : shorts < 30 ? "Careful, the rot is setting in"
+                : "Brain rot detected");
         blockedNum.setText(String.valueOf(Prefs.blockedToday(this)));
         totalNum.setText(String.valueOf(Prefs.shortsAllTime(this)));
     }
@@ -169,7 +186,6 @@ public class MainActivity extends Activity {
 
     private View toggle(String label, String hint, boolean checked, OnToggle cb) {
         LinearLayout r = row();
-        r.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout texts = new LinearLayout(this);
         texts.setOrientation(LinearLayout.VERTICAL);
         texts.addView(text(label, 16, INK, true));
@@ -178,9 +194,9 @@ public class MainActivity extends Activity {
         Switch sw = new Switch(this);
         sw.setChecked(checked);
         sw.setThumbTintList(new ColorStateList(
-                new int[][]{{android.R.attr.state_checked}, {}}, new int[]{ACCENT, 0xFFFFFFFF}));
+                new int[][]{{android.R.attr.state_checked}, {}}, new int[]{LIME, 0xFF9CA0AB}));
         sw.setTrackTintList(new ColorStateList(
-                new int[][]{{android.R.attr.state_checked}, {}}, new int[]{0x885B5BD6, 0xFFC9CBD6}));
+                new int[][]{{android.R.attr.state_checked}, {}}, new int[]{0x66A3E635, 0xFF2C2F38}));
         sw.setOnCheckedChangeListener((b, on) -> cb.set(on));
         r.addView(sw);
         r.setOnClickListener(v -> sw.toggle());
@@ -190,8 +206,8 @@ public class MainActivity extends Activity {
     private TextView button(String label, int bg, int fg, View.OnClickListener l) {
         TextView t = text(label, 15, fg, true);
         t.setGravity(Gravity.CENTER);
-        t.setPadding(dp(16), dp(14), dp(16), dp(14));
-        t.setBackground(new RippleDrawable(ColorStateList.valueOf(0x22000000), round(bg, 14), null));
+        t.setPadding(dp(16), dp(15), dp(16), dp(15));
+        t.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), round(bg, 16), null));
         t.setClickable(true);
         t.setOnClickListener(l);
         return t;
@@ -201,8 +217,9 @@ public class MainActivity extends Activity {
         LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
         c.setPadding(dp(18), dp(16), dp(18), dp(16));
-        c.setBackground(round(CARD, 20));
-        c.setElevation(dp(1));
+        GradientDrawable g = round(CARD, 22);
+        g.setStroke(dp(1), LINE);
+        c.setBackground(g);
         return c;
     }
 

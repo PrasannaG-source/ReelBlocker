@@ -1,9 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- No packageNames filter: the service must see the home screen / other apps so the
+     YouTube badge hides instantly when you leave YouTube. It only acts on Instagram and YouTube. -->
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
     android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged|typeViewScrolled"
     android:accessibilityFeedbackType="feedbackGeneric"
     android:accessibilityFlags="flagReportViewIds|flagRetrieveInteractiveWindows"
     android:canRetrieveWindowContent="true"
-    android:notificationTimeout="100"
-    android:packageNames="com.instagram.android,com.google.android.youtube"
+    android:notificationTimeout="50"
     android:description="@string/service_description" />

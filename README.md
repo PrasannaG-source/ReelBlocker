@@ -1,4 +1,4 @@
-# Reel Blocker
+# Unscroll
 
 - **Instagram:** Reels are blocked (the app presses Back whenever the Reels player opens). Stories, DMs and the home feed still work.
 - **YouTube:** shows a live "Shorts today: N" counter in the top-right corner and counts every Short you swipe to. The count resets each day.

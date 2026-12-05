@@ -29,25 +29,25 @@ jobs:
           gradle assembleRelease --no-daemon --stacktrace
 
       - name: Rename APK
-        run: cp app/build/outputs/apk/release/app-release.apk ReelBlocker.apk
+        run: cp app/build/outputs/apk/release/app-release.apk Unscroll.apk
 
       - uses: actions/upload-artifact@v4
         with:
-          name: ReelBlocker-apk
-          path: ReelBlocker.apk
+          name: Unscroll-apk
+          path: Unscroll.apk
 
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release delete latest --yes --cleanup-tag || true
-          gh release create latest ReelBlocker.apk --title "Reel Blocker (latest)" --notes "Tap ReelBlocker.apk below to download."
+          gh release create latest Unscroll.apk --title "Unscroll (latest)" --notes "Tap Unscroll.apk below to download."
 
       - name: Save APK to apk branch
         run: |
-          mkdir out && cp ReelBlocker.apk out/ && cd out
+          mkdir out && cp Unscroll.apk out/ && cd out
           git init -q -b apk
           git config user.name "github-actions"
           git config user.email "actions@github.com"
-          git add ReelBlocker.apk && git commit -qm "APK build ${{ github.sha }}"
+          git add Unscroll.apk && git commit -qm "APK build ${{ github.sha }}"
           git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" apk
